@@ -319,6 +319,12 @@ fw_allow udp 21116
 # hbbs/hbbr/rustdesk-utils
 ##################################################################################################################
 
+# A re-run rewrites parts of the configuration, so keep a copy of what is there.
+if [ -s "$RUSTDESK_INSTALL_DIR/id_ed25519" ]; then
+    install_backup_tool
+    take_backup || die "Could not back up the existing installation; nothing was changed."
+fi
+
 if gh_fetch_latest_release "$HBBS_OWNER" "$HBBS_REPO"; then
     HBBS_RELEASE_TAG=$(gh_release_tag)
     info "Latest hbbs/hbbr release on ${HBBS_OWNER}/${HBBS_REPO}: $HBBS_RELEASE_TAG"
@@ -415,15 +421,12 @@ UNIT
 }
 
 [ -f /etc/systemd/system/rustdesk-hbbs.service ] || write_service_unit hbbs /usr/bin/hbbs "$RUSTDESK_INSTALL_DIR" "$RUSTDESK_LOG_DIR"
-[ -f /etc/systemd/system/rustdesk-hbbr.service ] || write_service_unit hbbr /usr/bin/hbbr "$RUSTDESK_INSTALL_DIR" "$RUSTDESK_LOG_DIR"
+[ -f /etc/systemd/system/rustdesk-hbbr.service ] || write_service_unit hbbr "/usr/bin/hbbr -k _" "$RUSTDESK_INSTALL_DIR" "$RUSTDESK_LOG_DIR"
 
 systemctl daemon-reload
-enable_and_start_service rustdesk-hbbr.service
+# hbbs first: it creates the key pair that hbbr then reads. Started together on a
+# new install, the two could race to create it.
 enable_and_start_service rustdesk-hbbs.service
-
-if ! wait_for_service_active rustdesk-hbbr.service 60; then
-    die "rustdesk-hbbr.service failed to become active. Check: journalctl -u rustdesk-hbbr.service"
-fi
 
 ##################################################################################################################
 # Wait for the keypair to be generated
@@ -444,6 +447,16 @@ while [ -z "$PUBKEYNAME" ]; do
 done
 success "Public key path: $PUBKEYNAME"
 PUBLICKEY=$(cat "$PUBKEYNAME")
+
+if ! hbbs_healthy; then
+    die "rustdesk-hbbs.service is not healthy. Check: journalctl -u rustdesk-hbbs.service"
+fi
+enable_and_start_service rustdesk-hbbr.service
+if ! hbbr_healthy; then
+    die "rustdesk-hbbr.service is not healthy. Check: journalctl -u rustdesk-hbbr.service"
+fi
+# An hbbr unit from an earlier install is kept as it was; give it the key too.
+ensure_hbbr_key || true
 
 ##################################################################################################################
 # IP vs Domain (TLS) setup - decided now so rustdesk-api's api-server
@@ -726,8 +739,8 @@ else
     systemctl daemon-reload
     enable_and_start_service rustdesk-api.service
 
-    if ! wait_for_service_active rustdesk-api.service 60; then
-        die "rustdesk-api.service failed to become active. Check: journalctl -u rustdesk-api.service"
+    if ! api_healthy; then
+        die "rustdesk-api.service is not answering on $(api_health_url). Check: journalctl -u rustdesk-api.service"
     fi
 
     # The randomly-generated admin password is only ever printed once,
@@ -735,6 +748,13 @@ else
     sleep 2
     ADMIN_PASSWORD_LINE=$(grep -h "Admin Password Is:" "$RUSTDESK_API_LOG_DIR"/*.log 2>/dev/null | tail -n1)
 fi
+
+##################################################################################################################
+# Backups
+##################################################################################################################
+
+install_backup_tool
+take_backup || warn "The first backup failed. Run $BACKUP_BIN by hand to see why."
 
 ##################################################################################################################
 # Final output

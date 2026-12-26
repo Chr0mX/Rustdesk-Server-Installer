@@ -187,8 +187,38 @@ afterward from the admin console itself.
 
 ## Rollback behavior
 
-`update.sh` backs up hbbs/hbbr binaries and the rustdesk-api
-binary+built frontend assets before touching anything, independently
-for each component. If the post-upgrade services don't reach an active
-state within 60 seconds, it automatically restores the backup and
-restarts the services, so a failed update never leaves the server down.
+`update.sh` takes a backup first, and keeps a copy of the old hbbs/hbbr
+binaries and of the rustdesk-api binary and built frontend, independently for
+each component. After an upgrade each service has to pass a health check: the
+same process has to stay active and answer on its port (`/api/version` for the
+API) several times in a row. If it does not, the previous files are restored.
+The database is not rewound automatically; `update.sh` prints the restore
+command in case the previous version needs it.
+
+## Backups
+
+`install.sh` and `update.sh` install `rustdesk-backup` with a nightly timer.
+Archives go to `/var/backups/rustdesk` (root only, the newest 14 are kept) and
+hold the key pair, both SQLite databases, the API config and the service units.
+A MySQL or PostgreSQL database is not included.
+
+```bash
+sudo rustdesk-backup
+```
+
+```bash
+sudo rustdesk-backup list
+```
+
+```bash
+sudo rustdesk-backup restore /var/backups/rustdesk/<file>.tar.gz
+```
+
+The archives contain the server's private key. Copy them off the machine now
+and then, and protect the copies.
+
+## Relay key
+
+hbbr is started with `-k _`, so it only relays for clients that have the
+server's public key. `update.sh` adds this to an existing install unless hbbs
+was given a custom key. An hbbr unit that already passes `-k` is left alone.

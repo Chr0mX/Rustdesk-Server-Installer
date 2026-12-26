@@ -223,7 +223,10 @@ if [ "$REMOVE_RUSTDESK_SERVER" = "yes" ]; then
     stop_and_disable_service rustdesk-hbbs.service
     stop_and_disable_service rustdesk-hbbr.service
     rm -f /etc/systemd/system/rustdesk-hbbs.service /etc/systemd/system/rustdesk-hbbr.service
+    stop_and_disable_service rustdesk-backup.timer
+    rm -f /etc/systemd/system/rustdesk-backup.timer /etc/systemd/system/rustdesk-backup.service "$BACKUP_BIN"
     systemctl daemon-reload
+    [ -d /var/backups/rustdesk ] && info "Backups (they contain the private key) are kept in /var/backups/rustdesk."
 
     rm -f /usr/bin/hbbs /usr/bin/hbbr /usr/bin/rustdesk-utils
 

@@ -178,6 +178,11 @@ fi
 
 UPDATED_ANYTHING="false"
 
+if [ "$CHECK_ONLY" != "true" ]; then
+    install_backup_tool
+    take_backup || die "Backup failed, so nothing was changed. Run $BACKUP_BIN by hand to see why."
+fi
+
 ##################################################################################################################
 # hbbs/hbbr
 ##################################################################################################################
@@ -224,6 +229,7 @@ update_hbbs() {
         done
         chmod +x /usr/bin/hbbs /usr/bin/hbbr /usr/bin/rustdesk-utils 2>/dev/null
         systemctl restart rustdesk-hbbr.service rustdesk-hbbs.service 2>/dev/null
+        { hbbs_healthy && hbbr_healthy; } || error "The previous hbbs/hbbr are not healthy either. State before this update: $LAST_BACKUP"
         rm -rf "$backup_dir"
     }
 
@@ -263,10 +269,10 @@ update_hbbs() {
     systemctl start rustdesk-hbbr.service
     systemctl start rustdesk-hbbs.service
 
-    if ! wait_for_service_active rustdesk-hbbr.service 60 || ! wait_for_service_active rustdesk-hbbs.service 60; then
+    if ! hbbs_healthy || ! hbbr_healthy; then
         rollback_hbbs
         rm -rf "$workdir"
-        die "The upgraded hbbs/hbbr services failed to become active within the timeout. Rolled back to $installed. Check: journalctl -u rustdesk-hbbr.service -u rustdesk-hbbs.service"
+        die "The upgraded hbbs/hbbr services did not pass the health check. Rolled back to $installed. Check: journalctl -u rustdesk-hbbr.service -u rustdesk-hbbs.service"
     fi
 
     write_installed_version hbbs "$latest"
@@ -276,6 +282,14 @@ update_hbbs() {
 }
 
 update_hbbs
+
+if [ "$CHECK_ONLY" = "true" ]; then
+    if [ -f /etc/systemd/system/rustdesk-hbbr.service ] && ! hbbr_has_key; then
+        info "hbbr accepts anyone: running update.sh will make it require the server key."
+    fi
+elif ensure_hbbr_key; then
+    UPDATED_ANYTHING="true"
+fi
 
 ##################################################################################################################
 # rustdesk-api + rustdesk-api-web (rebuilt from source)
@@ -332,6 +346,8 @@ update_api() {
         fi
         chmod +x /usr/bin/rustdesk-api 2>/dev/null
         systemctl restart rustdesk-api.service 2>/dev/null
+        api_healthy || error "The previous rustdesk-api is not healthy either."
+        warn "The database was not rewound. If the previous version misbehaves: $BACKUP_BIN restore $LAST_BACKUP"
         rm -rf "$backup_dir"
     }
 
@@ -357,6 +373,9 @@ update_api() {
         rm -rf "$backup_dir" "$workdir"
         die "Building rustdesk-api-web failed; the currently installed version was left untouched."
     fi
+
+    # The build takes a while; take the copy to roll back to just before the swap.
+    take_backup || { rm -rf "$backup_dir" "$workdir"; die "Backup failed; rustdesk-api was left as it was."; }
 
     info "Stopping rustdesk-api..."
     systemctl stop rustdesk-api.service 2>/dev/null
@@ -393,10 +412,10 @@ update_api() {
 
     systemctl start rustdesk-api.service
 
-    if ! wait_for_service_active rustdesk-api.service 60; then
+    if ! api_healthy; then
         rollback_api
         rm -rf "$workdir"
-        die "The upgraded rustdesk-api service failed to become active within the timeout. Rolled back. Check: journalctl -u rustdesk-api.service"
+        die "The upgraded rustdesk-api service did not pass the health check. Rolled back. Check: journalctl -u rustdesk-api.service"
     fi
 
     write_installed_version api "$latest_api"

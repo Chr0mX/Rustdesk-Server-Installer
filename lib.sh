@@ -1322,6 +1322,191 @@ wait_for_service_active() {
 }
 
 ############################################################
+# Health checks
+############################################################
+
+SYSTEMD_UNIT_DIR="${SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
+HEALTH_CHECKS="${HEALTH_CHECKS:-5}"
+
+probe_tcp() {
+    timeout 3 bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$1"' _ "$1" 2>/dev/null
+}
+
+probe_http() {
+    curl -fsS --noproxy '*' --max-time 5 -o /dev/null "$1" 2>/dev/null
+}
+
+# unit_port <service> <default> - the -p/--port the unit passes, else default
+unit_port() {
+    local port
+    port=$(grep -m1 '^ExecStart=' "$SYSTEMD_UNIT_DIR/$1" 2>/dev/null |
+        grep -oE '[[:space:]](-p|--port)[[:space:]=]*[0-9]+' | grep -oE '[0-9]+$')
+    echo "${port:-$2}"
+}
+
+# The URL the API should answer on locally, from gin.api-addr in its config.
+api_health_url() {
+    local addr host port
+    addr=$(grep -m1 -E '^[[:space:]]*api-addr:' "$RUSTDESK_API_INSTALL_DIR/conf/config.yaml" 2>/dev/null |
+        sed -E "s/^[^:]*:[[:space:]]*//; s/[[:space:]]+#.*//; s/[\"']//g; s/[[:space:]]+$//")
+    addr="${addr:-0.0.0.0:21114}"
+    port="${addr##*:}"
+    host="${addr%:*}"
+    case "$host" in
+        ""|0.0.0.0|"[::]"|::) host="127.0.0.1" ;;
+    esac
+    echo "http://${host}:${port}/api/version"
+}
+
+# wait_for_service_healthy <service> <timeout-seconds> <probe command...>
+# "active" only says a process was started. The probe has to answer several
+# checks in a row from one and the same process, so a crash loop fails.
+wait_for_service_healthy() {
+    local svc="$1" timeout="$2" waited=0 good=0 pid="" now
+    shift 2
+    info "Checking that $svc is healthy..."
+    while [ "$waited" -lt "$timeout" ]; do
+        now=$(systemctl show -p MainPID --value "$svc" 2>/dev/null)
+        if service_is_active "$svc" && [ "${now:-0}" != "0" ] && "$@"; then
+            [ "$now" = "$pid" ] || good=0
+            pid="$now"
+            good=$((good + 1))
+            [ "$good" -ge "$HEALTH_CHECKS" ] && return 0
+        else
+            good=0
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+    return 1
+}
+
+hbbs_healthy() {
+    wait_for_service_healthy rustdesk-hbbs.service 60 probe_tcp "$(unit_port rustdesk-hbbs.service 21116)"
+}
+
+hbbr_healthy() {
+    wait_for_service_healthy rustdesk-hbbr.service 60 probe_tcp "$(unit_port rustdesk-hbbr.service 21117)"
+}
+
+api_healthy() {
+    wait_for_service_healthy rustdesk-api.service 90 probe_http "$(api_health_url)"
+}
+
+############################################################
+# Relay key
+############################################################
+
+# Without a key hbbr relays for anyone. "-k _" makes it require the same key
+# pair hbbs uses, read from the working directory.
+hbbr_has_key() {
+    grep -m1 '^ExecStart=' "$SYSTEMD_UNIT_DIR/rustdesk-hbbr.service" 2>/dev/null |
+        grep -qE '[[:space:]](-k|--key)'
+}
+
+# Adds "-k _" to an existing hbbr unit that sets no key. Returns 0 only when
+# the unit was changed and hbbr came back healthy.
+ensure_hbbr_key() {
+    local unit="$SYSTEMD_UNIT_DIR/rustdesk-hbbr.service"
+    local hbbs_unit="$SYSTEMD_UNIT_DIR/rustdesk-hbbs.service"
+    local workdir saved
+
+    [ -f "$unit" ] || return 1
+    hbbr_has_key && return 1
+
+    workdir=$(sed -n 's/^WorkingDirectory=//p' "$unit" | head -n1)
+    # With a key of its own, hbbs may not be using the key pair on disk, and
+    # "-k _" would then lock every client out of the relay.
+    if grep -m1 '^ExecStart=' "$hbbs_unit" 2>/dev/null | grep -qE '[[:space:]](-k|--key)' ||
+        grep -qE '^Environment=.*\bKEY=' "$hbbs_unit" 2>/dev/null ||
+        grep -qiE '^[[:space:]]*key[[:space:]]*=' "$workdir/.env" 2>/dev/null; then
+        warn "hbbs is given a custom key, so hbbr was left open. Add -k <that key> to $unit by hand."
+        return 1
+    fi
+    if [ ! -s "$workdir/id_ed25519" ]; then
+        warn "No key pair in ${workdir:-the hbbr working directory}, so hbbr was left open."
+        return 1
+    fi
+
+    saved=$(mktemp)
+    cp -p "$unit" "$saved"
+    sed -i 's|^ExecStart=.*|& -k _|' "$unit"
+    systemctl daemon-reload
+    systemctl restart rustdesk-hbbr.service
+    if ! hbbr_healthy; then
+        cp -p "$saved" "$unit"
+        rm -f "$saved"
+        systemctl daemon-reload
+        systemctl restart rustdesk-hbbr.service
+        warn "hbbr did not come up with the key, so it was put back as before (open). Check: journalctl -u rustdesk-hbbr.service"
+        return 1
+    fi
+    rm -f "$saved"
+    success "hbbr now requires the server key."
+    return 0
+}
+
+############################################################
+# Backups
+############################################################
+
+BACKUP_BIN="${BACKUP_BIN:-/usr/local/sbin/rustdesk-backup}"
+
+# Installs (or refreshes) backup.sh and, the first time, its nightly timer.
+install_backup_tool() {
+    local tmp
+    tmp=$(mktemp)
+    if [ -n "${SCRIPT_DIR:-}" ] && [ -f "$SCRIPT_DIR/backup.sh" ]; then
+        cp "$SCRIPT_DIR/backup.sh" "$tmp"
+    else
+        fetch_repo_file "$GITHUB_OWNER" "$GITHUB_REPO" "$GITHUB_BRANCH" backup.sh "$tmp" ||
+            { rm -f "$tmp"; die "Could not fetch backup.sh."; }
+    fi
+    bash -n "$tmp" || { rm -f "$tmp"; die "backup.sh is incomplete or damaged."; }
+    install -m 700 "$tmp" "$BACKUP_BIN"
+    rm -f "$tmp"
+
+    if ! command -v sqlite3 >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+        install_linux_package sqlite3 || die "sqlite3 is needed for backups and could not be installed."
+    fi
+
+    [ -f "$SYSTEMD_UNIT_DIR/rustdesk-backup.timer" ] && return 0
+    cat > "$SYSTEMD_UNIT_DIR/rustdesk-backup.service" <<UNIT
+[Unit]
+Description=Back up RustDesk keys, databases and configuration
+
+[Service]
+Type=oneshot
+Environment=RUSTDESK_INSTALL_DIR=${RUSTDESK_INSTALL_DIR}
+Environment=RUSTDESK_API_INSTALL_DIR=${RUSTDESK_API_INSTALL_DIR}
+ExecStart=${BACKUP_BIN}
+UNIT
+    cat > "$SYSTEMD_UNIT_DIR/rustdesk-backup.timer" <<UNIT
+[Unit]
+Description=Nightly RustDesk backup
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+    systemctl daemon-reload
+    systemctl enable --now rustdesk-backup.timer
+    success "Nightly backups enabled (/var/backups/rustdesk, last 14 kept)."
+}
+
+take_backup() {
+    local made
+    made=$(RUSTDESK_INSTALL_DIR="$RUSTDESK_INSTALL_DIR" \
+        RUSTDESK_API_INSTALL_DIR="$RUSTDESK_API_INSTALL_DIR" "$BACKUP_BIN") || return 1
+    success "Backup written to $made"
+    LAST_BACKUP="$made"
+}
+
+############################################################
 # Firewall abstraction (ufw / firewalld)
 ############################################################
 
