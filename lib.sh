@@ -57,14 +57,14 @@ WEB_BRANCH="${WEB_BRANCH:-master}"
 # web engine (see docs/WEBCLIENT_V2_REBUILD_PLAN.md) instead of running
 # standalone - Engine.vue loads its main.dart.js straight from
 # resources/admin/engine/. That engine build is source-tree'd separately
-# from rustdesk-api-web itself: it's Chr0mX/rustdesk's recovered v1
-# flutter/ directory, a branch of the *client* repo, not the API/web
-# console forks above. Only the flutter/ subdirectory is ever fetched
+# from rustdesk-api-web itself: it's the flutter/ directory of
+# Chr0mX/rustdesk (the *client* repo, not the API/web console forks above),
+# with the recovered v1 web/ folder. Only the flutter/ subdirectory is ever fetched
 # (see fetch_source_subdir_sparse) - the rest of that repo (Rust core,
 # Android/iOS/Windows/macOS toolchains) is neither needed nor small.
 FLUTTER_ENGINE_OWNER="${FLUTTER_ENGINE_OWNER:-Chr0mX}"
 FLUTTER_ENGINE_REPO="${FLUTTER_ENGINE_REPO:-rustdesk}"
-FLUTTER_ENGINE_BRANCH="${FLUTTER_ENGINE_BRANCH:-claude/recover-flutter-web}"
+FLUTTER_ENGINE_BRANCH="${FLUTTER_ENGINE_BRANCH:-master}"
 FLUTTER_ENGINE_SUBDIR="${FLUTTER_ENGINE_SUBDIR:-flutter}"
 
 # --base-href baked into the engine's own (unused) generated index.html -
@@ -898,9 +898,8 @@ fetch_source_subdir_sparse() {
 # npm run build) doesn't produce - it's an entirely separate repo/SDK.
 #
 # Also copies ffmpeg.js/ffmpeg-core.js/ffmpeg-core.wasm and libopus.js/
-# libopus.wasm from <ffmpeg-assets-dir> (the legacy bundle's own
-# resources/web/ - rustdesk-api ships these unconditionally, regardless of
-# whether the legacy webclient itself is admin-enabled) into <dest-dir>,
+# libopus.wasm from <ffmpeg-assets-dir> (rustdesk-api's resources/web/, which
+# holds only these decoder files) into <dest-dir>,
 # alongside main.dart.js. rustdesk-api-web's own curConn.js
 # (videoDecoder.js/audioDecoder.js) needs these at runtime to decode
 # incoming video frames and audio - Phase 1 decided to reuse these exact

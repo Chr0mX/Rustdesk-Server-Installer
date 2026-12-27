@@ -547,8 +547,7 @@ server {
 
   # hbbs's own websocket ports (21118 id, 21119 relay - its base port
   # +2/+3), reached via a fixed path instead of forwarding whatever port
-  # the browser asked for. This is what the webclient (both the legacy
-  # bundle and rustdesk-api-web's from-source rebuild) actually connects
+  # the browser asked for. This is what the webclient actually connects
   # to for a domain-name server: hbbs speaks plain ws:// and has no TLS
   # of its own, so a page loaded over https (which requires wss://, a
   # plain ws:// socket throws SecurityError) has nowhere else to
@@ -692,8 +691,7 @@ else
         chmod +x /usr/bin/rustdesk-api
 
         # Configure conf/config.yaml for this install. In domain/TLS mode,
-        # the webclient (both the legacy bundle and rustdesk-api-web's
-        # rebuild) resolves a bare domain to a fixed /ws/id or /ws/relay
+        # the webclient resolves a bare domain to a fixed /ws/id or /ws/relay
         # path with no port at all - see the /ws/id and /ws/relay nginx
         # locations set up above - so id-server/relay-server need to be
         # the domain itself, not WANIP4:port (which the desktop/mobile
