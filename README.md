@@ -179,10 +179,10 @@ the full flag list for each script.
 rustdesk-api's admin console manages users entirely in its own local
 database (SQLite by default) under `/var/lib/rustdesk-api/data` — there
 is **no dependency on any external RustDesk cloud/auth service**. A
-random admin password is generated on first startup and printed once to
-`/var/log/rustdesk-api/rustdesk-api.log`; `install.sh` captures and
-displays it at the end of the run. **Change it immediately after first
-login.** Optional GitHub/Google/OIDC/LDAP login can be configured
+random admin password is generated on first startup; `install.sh` displays it
+at the end of the run and then removes it from the logs, so note it down.
+**Change it immediately after first login.** If it is lost, run
+`rustdesk-api reset-admin-pwd <password>` from `/var/lib/rustdesk-api`. Optional GitHub/Google/OIDC/LDAP login can be configured
 afterward from the admin console itself.
 
 ## Rollback behavior

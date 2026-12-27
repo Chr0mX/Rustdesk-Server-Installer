@@ -1447,6 +1447,36 @@ ensure_hbbr_key() {
 }
 
 ############################################################
+# API files
+############################################################
+
+# The API's database, config and logs hold passwords. Keep them to the account
+# the service runs as, and take the first-run admin password out of old logs.
+secure_api_files() {
+    local owner dir f tmp
+    [ -d "$RUSTDESK_API_INSTALL_DIR" ] || return 0
+    owner=$(sed -n 's/^User=//p' "$SYSTEMD_UNIT_DIR/rustdesk-api.service" 2>/dev/null | head -n1)
+    owner="${owner:-root}"
+
+    for dir in "$RUSTDESK_API_INSTALL_DIR"/{conf,data,runtime}; do
+        # Never through a symlink: root must not follow one the service made.
+        [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+        chown "$owner" "$dir"
+        chmod 700 "$dir"
+        find "$dir" -maxdepth 1 -type f -exec chown "$owner" {} + -exec chmod 600 {} +
+    done
+
+    for f in "$RUSTDESK_API_INSTALL_DIR"/runtime/* "$RUSTDESK_API_LOG_DIR"/*; do
+        [ -f "$f" ] && [ ! -L "$f" ] && grep -q 'Admin Password Is:' "$f" 2>/dev/null || continue
+        tmp=$(mktemp)
+        # Written back into the same file, which the service keeps appending to.
+        sed 's/Admin Password Is:.*/[first-run admin password removed]/' "$f" >"$tmp" && cat "$tmp" >"$f"
+        rm -f "$tmp"
+        info "Removed the first-run admin password from $f"
+    done
+}
+
+############################################################
 # Backups
 ############################################################
 

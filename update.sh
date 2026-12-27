@@ -291,6 +291,9 @@ elif ensure_hbbr_key; then
     UPDATED_ANYTHING="true"
 fi
 
+# Before the API is rebuilt, so its health check runs with these permissions.
+[ "$CHECK_ONLY" = "true" ] || secure_api_files
+
 ##################################################################################################################
 # rustdesk-api + rustdesk-api-web (rebuilt from source)
 ##################################################################################################################

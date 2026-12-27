@@ -747,6 +747,8 @@ else
     # to this log, on the very first migration/startup.
     sleep 2
     ADMIN_PASSWORD_LINE=$(grep -h "Admin Password Is:" "$RUSTDESK_API_LOG_DIR"/*.log 2>/dev/null | tail -n1)
+    # Now that it is in hand, it has no reason to stay in a log.
+    secure_api_files
 fi
 
 ##################################################################################################################
