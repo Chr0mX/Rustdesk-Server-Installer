@@ -185,6 +185,13 @@ at the end of the run and then removes it from the logs, so note it down.
 `rustdesk-api reset-admin-pwd <password>` from `/var/lib/rustdesk-api`. Optional GitHub/Google/OIDC/LDAP login can be configured
 afterward from the admin console itself.
 
+Two-factor sign-in is set up under **My > Security** in the console. If the
+authenticator and the recovery codes are both lost, turn it off on the server:
+
+```bash
+cd /var/lib/rustdesk-api && sudo rustdesk-api disable-2fa admin
+```
+
 ## Rollback behavior
 
 `update.sh` takes a backup first, and keeps a copy of the old hbbs/hbbr
